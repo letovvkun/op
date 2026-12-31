@@ -54,13 +54,34 @@ export function loadTitleEpisodes(titleId, { forceRefresh = false } = {}) {
     const snapshot = await tryLoadStaticData('episodes', Array.isArray);
     if (snapshot) return snapshot.filter((episode) => episode && episode.titleId === titleId);
 
-    const { db, collection, getDocs, query, where } = await getFirestoreSdk();
-    const episodesQuery = query(
-      collection(db, 'episodes'),
-      where('titleId', '==', titleId)
-    );
-    const firestoreSnapshot = await getDocs(episodesQuery);
-    return mapEpisodeDocuments(firestoreSnapshot);
+    const {
+      db, collection, getDocs, query, where,
+      orderBy, documentId, startAfter, limit
+    } = await getFirestoreSdk();
+    const episodesRef = collection(db, 'episodes');
+    const pageSize = 250; // Совпадает с публичным лимитом list в правилах Firestore.
+    const episodes = [];
+    let lastDocument = null;
+
+    // Публичные правила требуют ограничивать list-запросы.
+    // Загружаем все серии тайтла последовательными страницами, не меняя фильтрацию.
+    while (true) {
+      const constraints = [
+        where('titleId', '==', titleId),
+        orderBy(documentId())
+      ];
+      if (lastDocument) constraints.push(startAfter(lastDocument));
+      constraints.push(limit(pageSize));
+
+      const episodesQuery = query(episodesRef, ...constraints);
+      const firestoreSnapshot = await getDocs(episodesQuery);
+      episodes.push(...mapEpisodeDocuments(firestoreSnapshot));
+
+      if (firestoreSnapshot.size < pageSize) break;
+      lastDocument = firestoreSnapshot.docs[firestoreSnapshot.docs.length - 1];
+    }
+
+    return episodes;
   }, { forceRefresh, validate: Array.isArray });
 }
 
