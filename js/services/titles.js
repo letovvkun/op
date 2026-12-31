@@ -10,9 +10,28 @@ export function loadTitles({ forceRefresh = false } = {}) {
     const snapshot = await tryLoadStaticData('titles', Array.isArray);
     if (snapshot) return snapshot;
 
-    const { db, collection, getDocs } = await getFirestoreSdk();
-    const firestoreSnapshot = await getDocs(collection(db, 'titles'));
-    return firestoreSnapshot.docs.map((document) => ({ ...document.data(), id: document.id }));
+    const { db, collection, getDocs, query, orderBy, documentId, startAfter, limit } = await getFirestoreSdk();
+    const titlesRef = collection(db, 'titles');
+    const pageSize = 200; // Совпадает с публичным лимитом list в правилах Firestore.
+    const titles = [];
+    let lastDocument = null;
+
+    // Публичные правила разрешают list только с limit <= 200.
+    // Читаем каталог постранично, чтобы запасной путь работал так же, как актуальный сайт.
+    while (true) {
+      const constraints = [orderBy(documentId())];
+      if (lastDocument) constraints.push(startAfter(lastDocument));
+      constraints.push(limit(pageSize));
+
+      const pageQuery = query(titlesRef, ...constraints);
+      const pageSnapshot = await getDocs(pageQuery);
+      titles.push(...pageSnapshot.docs.map((document) => ({ ...document.data(), id: document.id })));
+
+      if (pageSnapshot.size < pageSize) break;
+      lastDocument = pageSnapshot.docs[pageSnapshot.docs.length - 1];
+    }
+
+    return titles;
   }, { forceRefresh, validate: Array.isArray });
 }
 
